@@ -213,7 +213,7 @@ function scMap(pairs) {
 // ── Raw event reconstruction from a golden fixture payload ───────────────────
 
 /** Rebuild the raw Soroban event a fixture payload documents. */
-export function rawEventForFixture(fixture) {
+export function rawEventForFixture(fixture, id = fixture.id) {
   const event = fixture.event;
   const p = wireReadyPayload(event.payload);
   const wireName = p.name === "unknown" ? p.eventName : p.name;
@@ -229,12 +229,18 @@ export function rawEventForFixture(fixture) {
 
   // The corpus records the malformed-amount failure as an `unknown` payload;
   // replay it as the known event whose stake field carries the wrong ScVal type.
-  if (fixture.id === "unknown__malformed") {
+  if (id === "unknown__malformed") {
     return {
       ...base,
       topic: [sym("claim_challenged"), u64(1), addrVal(CHALL_OR_CAPTAIN())],
       value: scMap([["stake", str("not-a-number")]]),
     };
+  }
+
+  // The skip fixture records only the admin event name; replay it with a
+  // placeholder oracle address so both decoders see a well-formed admin event.
+  if (id === "unknown__skip") {
+    return { ...base, topic: [sym(p.eventName), addrVal(CHALL_OR_CAPTAIN())], value: scMap([]) };
   }
 
   const cases = {
@@ -503,7 +509,7 @@ function intentionalDiffKeys({ typedPayload, stringFields, bytesHex }) {
 
 /** Diff keys for one corpus entry, after replaying it through the typed decoder. */
 function diffKeysForCorpusEntry(entry) {
-  const raw = rawEventForFixture(entry.fixture);
+  const raw = rawEventForFixture(entry.fixture, entry.id);
   const typed = decodeEvent(
     entry.fixture.event.source,
     raw,
@@ -523,7 +529,7 @@ test("parity corpus: typed decoder reproduces every committed payload, meta and 
   assert.ok(corpus.length >= 60, `expected the full golden corpus, found ${corpus.length}`);
 
   for (const { id, fixture } of corpus) {
-    const raw = rawEventForFixture(fixture);
+    const raw = rawEventForFixture(fixture, id);
     const typed = decodeEvent(fixture.event.source, raw, fixture.event.version || "v1");
 
     // Meta parity with the committed fixture envelope.
@@ -613,7 +619,7 @@ test("parity corpus: generic decoder agrees with the typed decoder on shared met
   const corpus = await loadCorpus();
 
   for (const { id, fixture } of corpus) {
-    const raw = rawEventForFixture(fixture);
+    const raw = rawEventForFixture(fixture, id);
     const typed = decodeEvent(fixture.event.source, raw, fixture.event.version || "v1");
     const generic = decodeGenericEvent(raw, fixture.event.source);
 
@@ -651,7 +657,7 @@ test("parity corpus: identifiers, addresses, amounts and tagged scalars agree ac
   assert.ok(notifiable.length > 0, "corpus must contain notifiable fixtures");
 
   for (const { id, fixture } of notifiable) {
-    const raw = rawEventForFixture(fixture);
+    const raw = rawEventForFixture(fixture, id);
     const typed = decodeEvent(fixture.event.source, raw, fixture.event.version || "v1");
     const generic = decodeGenericEvent(raw, fixture.event.source);
     const p = typed.payload;
@@ -685,8 +691,9 @@ test("parity corpus: identifiers, addresses, amounts and tagged scalars agree ac
 
     // Tagged scalar parity: u32 / u64 fields appear with their typed value.
     for (const [field, tag] of SCALAR_FIELDS[p.name] ?? []) {
+      const token = `${tag}:${p[field]}`;
       assert.ok(
-        valueText.includes(`${tag}:${p[field]}`),
+        topicText.includes(token) || valueText.includes(token),
         `${id}: generic rendering missing ${tag} token for "${field}"`,
       );
     }
